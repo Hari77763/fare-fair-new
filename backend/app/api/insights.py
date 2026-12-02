@@ -152,19 +152,44 @@ LIVE_HUBS = ["DEL", "BOM", "BLR", "MAA", "CCU", "HYD", "AMD", "COK", "GAU", "JAI
 NM_PER_DEG = 60.0
 
 
+LIVE_PROVIDERS = [
+    ("airplanes.live", "https://api.airplanes.live/v2/point/{lat}/{lon}/{r}"),
+    ("adsb.lol", "https://api.adsb.lol/v2/point/{lat}/{lon}/{r}"),
+    ("adsb.fi", "https://opendata.adsb.fi/api/v3/lat/{lat}/lon/{lon}/dist/{r}"),
+]
+
+
 async def _airplanes_circle(c, lat: float, lon: float, radius_nm: float) -> list[dict]:
+    import logging
+
     from app.core.cache import cache_get, cache_set
 
     key = f"apl:{lat:.1f}:{lon:.1f}:{int(radius_nm)}"
     hit = cache_get(key)
     if hit is not None:
         return hit
-    r = await c.get(f"https://api.airplanes.live/v2/point/{lat:.4f}/{lon:.4f}/{int(min(250, max(10, radius_nm)))}")
-    if r.status_code == 429:
-        raise HTTPException(503, "The live map is busy. Try again in a minute.")
-    r.raise_for_status()
+    rad = int(min(250, max(10, radius_nm)))
+    payload, last = None, None
+    for name, url in LIVE_PROVIDERS:
+        if cache_get(f"apl-bad:{name}"):
+            continue
+        try:
+            r = await c.get(url.format(lat=f"{lat:.4f}", lon=f"{lon:.4f}", r=rad))
+            if r.status_code == 429:
+                raise HTTPException(503, "The live map is busy. Try again in a minute.")
+            r.raise_for_status()
+            payload = r.json()
+            break
+        except HTTPException:
+            raise
+        except Exception as exc:
+            last = exc
+            cache_set(f"apl-bad:{name}", True, 120)
+            logging.getLogger("uvicorn.error").warning("%s request failed: %s %s", name, type(exc).__name__, exc)
+    if payload is None:
+        raise last or RuntimeError("no live aircraft source available")
     out = []
-    for ac in r.json().get("ac") or []:
+    for ac in payload.get("ac") or payload.get("aircraft") or []:
         if ac.get("lat") is None or ac.get("lon") is None:
             continue
         alt = ac.get("alt_baro")
@@ -225,8 +250,8 @@ async def live_aircraft(request: Request, lamin: float = INDIA_BBOX[0], lomin: f
     if callsign:
         data = [a for a in data if a["callsign"].upper().startswith(callsign.upper())]
     airborne = [a for a in data if not a["on_ground"]]
-    return {"source": "airplanes.live", "is_simulated": False, "retrieved_at": now().isoformat(), "count": len(airborne), "aircraft": airborne[:600],
-            "note": "Live ADS-B data from airplanes.live. Coverage varies and positions can lag. Not for navigation."}
+    return {"source": "community-adsb", "is_simulated": False, "retrieved_at": now().isoformat(), "count": len(airborne), "aircraft": airborne[:600],
+            "note": "Live ADS-B data from community feeders (airplanes.live, adsb.lol, adsb.fi). Coverage varies and positions can lag. Not for navigation."}
 
 
 @router.get("/tracker/{flight_number}")
