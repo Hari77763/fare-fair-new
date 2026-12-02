@@ -1,7 +1,7 @@
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import func, select
+from sqlalchemy import func, select, cast, Integer
 from sqlalchemy.orm import Session
 
 from app import reference as ref
@@ -73,7 +73,7 @@ def popular_routes(db: Session = Depends(get_db)):
     for o, d in POPULAR:
         codes = [x["iata"] for x in ref.airports().values() if x["iata"] == d or x["city_code"] == d]
         route_keys = [f"{o}-{c}" for c in codes]
-        row = db.execute(select(func.min(PriceHistory.observed_price), func.max(PriceHistory.is_simulated))
+        row = db.execute(select(func.min(PriceHistory.observed_price), func.max(cast(PriceHistory.is_simulated, Integer)))
                          .where(PriceHistory.route.in_(route_keys), PriceHistory.observed_at > since)).one()
         a, b = ref.airport(o), ref.airport(codes[0])
         out.append({"origin": o, "destination": d, "origin_city": a["city"], "destination_city": b["city"],
