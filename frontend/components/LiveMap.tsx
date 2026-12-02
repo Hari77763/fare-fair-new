@@ -67,7 +67,7 @@ export default function LiveMap() {
       <div className="grid gap-4 lg:grid-cols-[1fr_280px]">
         <div className="relative isolate overflow-hidden rounded-3xl border border-line bg-white p-1.5 shadow-card">
           <div ref={box} className="h-[460px] w-full overflow-hidden rounded-[1.1rem] sm:h-[560px]" role="application" aria-label="Live aircraft map. Drag to pan, scroll or pinch to zoom." />
-          <p className="px-3 pb-1 pt-2 text-[11px] text-mute">Map © OpenStreetMap contributors. Aircraft: airplanes.live (community ADS-B), can lag and has gaps. Not for navigation.</p>
+          <p className="px-3 pb-1 pt-2 text-[11px] text-mute">Map © OpenStreetMap contributors. Aircraft: airplanes.live, adsb.lol and adsb.fi (community ADS-B), can lag and has gaps. Not for navigation.</p>
         </div>
         <aside className="glass spot spot-glass rounded-3xl p-4 text-sm lg:self-start">
           {sel ? (<div className="space-y-2">
