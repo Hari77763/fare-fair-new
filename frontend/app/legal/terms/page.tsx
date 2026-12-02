@@ -1,0 +1,3 @@
+export default function Page() {
+  return (<div className="container-x max-w-3xl space-y-4 py-12"><h1 className="text-3xl font-semibold">Terms of use</h1><p className="text-mute"> FareFair is a comparison service. The seller named on each offer is the seller of the ticket and its terms apply to your purchase. Fares can change or sell out until the seller confirms them. Results labelled Simulated are demonstrations and are not offers.</p><p className="text-mute"> Draft for the demo build: have these terms reviewed by a qualified lawyer, including the 2026 Gazette provisions on metasearch fare disclosure, before launching to the public.</p></div>);
+}

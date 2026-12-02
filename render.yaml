@@ -1,0 +1,45 @@
+# Render blueprint for the API, worker and scheduler (Vercel hosts only the Next.js frontend).
+services:
+  - type: web
+    name: farefair-api
+    runtime: docker
+    dockerfilePath: infrastructure/docker/backend.Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    envVars:
+      - { key: ENVIRONMENT, value: production }
+      - { key: DATABASE_URL, fromDatabase: { name: farefair-db, property: connectionString } }
+      - { key: REDIS_URL, fromService: { type: keyvalue, name: farefair-redis, property: connectionString } }
+      - { key: JWT_SECRET, generateValue: true }
+      - { key: PAYMENT_WEBHOOK_SECRET, generateValue: true }
+      - { key: CREDENTIALS_KEY, sync: false }
+      - { key: PUBLIC_URL, value: "https://fair-fare.vercel.app" }
+      - { key: CORS_ORIGINS, value: "https://fair-fare.vercel.app" }
+      - { key: PAYMENTS_MODE, value: disabled }
+      - { key: DEV_RETURN_OTP, value: "false" }
+      - { key: DEV_RETURN_RESET_TOKEN, value: "false" }
+      - { key: ENABLE_SIMULATED_SUPPLIERS, value: "false" }
+  - type: worker
+    name: farefair-worker
+    runtime: docker
+    dockerfilePath: infrastructure/docker/backend.Dockerfile
+    dockerContext: .
+    dockerCommand: celery -A app.worker worker -l info
+    envVars: [{ fromGroup: farefair-shared }]
+  - type: worker
+    name: farefair-beat
+    runtime: docker
+    dockerfilePath: infrastructure/docker/backend.Dockerfile
+    dockerContext: .
+    dockerCommand: celery -A app.worker beat -l info
+    envVars: [{ fromGroup: farefair-shared }]
+  - type: keyvalue
+    name: farefair-redis
+    ipAllowList: []
+databases:
+  - name: farefair-db
+    plan: free
+envVarGroups:
+  - name: farefair-shared
+    envVars:
+      - { key: ENVIRONMENT, value: production }

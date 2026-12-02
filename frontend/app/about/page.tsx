@@ -1,0 +1,3 @@
+export default function Page() {
+  return (<div className="container-x max-w-3xl space-y-4 py-12"><h1 className="text-3xl font-semibold">About FareFair</h1><p className="text-mute"> FareFair is an independent flight comparison platform built for travellers in India. We compare fares from many sellers, show the full price, say who is selling each ticket, and keep two rankings apart: the absolute cheapest and the cheapest from trusted sellers.</p><p className="text-mute"> We do not scrape websites, we do not sell ranking positions, and we never show a simulated price as if it were live.</p></div>);
+}

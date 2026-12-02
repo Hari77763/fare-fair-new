@@ -1,0 +1,3 @@
+export default function Page() {
+  return (<div className="container-x max-w-3xl space-y-4 py-12"><h1 className="text-3xl font-semibold">Privacy policy</h1><p className="text-mute"> We collect only what is needed to search, book and support you. Passport numbers are encrypted at rest. Traveller details are shared with the seller only when you book. You can view, export or delete your saved details from your account. Supplier data is shown only as each supplier&apos;s permissions allow.</p><p className="text-mute"> Draft for the demo build: confirm against the Digital Personal Data Protection Act requirements before launch.</p></div>);
+}

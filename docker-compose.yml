@@ -1,0 +1,32 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment: { POSTGRES_USER: farefair, POSTGRES_PASSWORD: farefair, POSTGRES_DB: farefair }
+    volumes: [pgdata:/var/lib/postgresql/data, ./database/migrations/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U farefair"], interval: 5s, retries: 10 }
+  redis:
+    image: redis:7-alpine
+  backend: &backend
+    build: { context: ., dockerfile: infrastructure/docker/backend.Dockerfile }
+    env_file: [backend/.env.example]
+    environment:
+      DATABASE_URL: postgresql+psycopg://farefair:farefair@postgres:5432/farefair
+      REDIS_URL: redis://redis:6379/0
+      CORS_ORIGINS: http://localhost:3000
+    depends_on: { postgres: { condition: service_healthy }, redis: { condition: service_started } }
+    ports: ["8000:8000"]
+  worker:
+    <<: *backend
+    command: celery -A app.worker worker -l info
+    ports: []
+  beat:
+    <<: *backend
+    command: celery -A app.worker beat -l info
+    ports: []
+  frontend:
+    build: { context: ., dockerfile: infrastructure/docker/frontend.Dockerfile }
+    environment: { API_INTERNAL_URL: "http://backend:8000" }
+    depends_on: [backend]
+    ports: ["3000:3000"]
+volumes:
+  pgdata:
