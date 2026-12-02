@@ -146,60 +146,87 @@ async def plan(p: PlanIn, request: Request, db: Session = Depends(get_db)):
 
 
 # ---- flight tracker ----
-# ---- live aircraft map (OpenSky Network, free, community ADS-B data) ----
+# ---- live aircraft map (airplanes.live, free community ADS-B data) ----
 INDIA_BBOX = (6.0, 67.0, 37.0, 98.0)  # lamin, lomin, lamax, lomax
+LIVE_HUBS = ["DEL", "BOM", "BLR", "MAA", "CCU", "HYD", "AMD", "COK", "GAU", "JAI", "LKO", "PNQ"]
+NM_PER_DEG = 60.0
+
+
+async def _airplanes_circle(c, lat: float, lon: float, radius_nm: float) -> list[dict]:
+    from app.core.cache import cache_get, cache_set
+
+    key = f"apl:{lat:.1f}:{lon:.1f}:{int(radius_nm)}"
+    hit = cache_get(key)
+    if hit is not None:
+        return hit
+    r = await c.get(f"https://api.airplanes.live/v2/point/{lat:.4f}/{lon:.4f}/{int(min(250, max(10, radius_nm)))}")
+    if r.status_code == 429:
+        raise HTTPException(503, "The live map is busy. Try again in a minute.")
+    r.raise_for_status()
+    out = []
+    for ac in r.json().get("ac") or []:
+        if ac.get("lat") is None or ac.get("lon") is None:
+            continue
+        alt = ac.get("alt_baro")
+        ground = alt == "ground"
+        out.append({"icao24": ac.get("hex"), "callsign": (ac.get("flight") or "").strip(), "country": None, "lon": ac["lon"], "lat": ac["lat"],
+                    "altitude_m": None if ground or not isinstance(alt, (int, float)) else round(alt * 0.3048),
+                    "on_ground": ground, "speed_ms": None if ac.get("gs") is None else round(ac["gs"] * 0.514444, 1),
+                    "heading": ac.get("track")})
+    cache_set(key, out, 15)
+    return out
 
 
 @router.get("/tracker/live")
 async def live_aircraft(request: Request, lamin: float = INDIA_BBOX[0], lomin: float = INDIA_BBOX[1], lamax: float = INDIA_BBOX[2],
                         lomax: float = INDIA_BBOX[3], callsign: str | None = None):
-    """Live aircraft positions in a bounding box from OpenSky (free ADS-B community data). Cached 15 s. Coverage is
+    """Live aircraft positions in a bounding box from airplanes.live (free ADS-B community data). Cached 15 s. Coverage is
     patchy over some areas and data can lag by seconds to minutes; this is not for navigation or safety use."""
     rate_limit(request, 30, "live")
+    import logging
+    import math
+
+    import httpx
+
     from app.core.cache import cache_get, cache_set
 
     if not (-90 <= lamin < lamax <= 90 and -180 <= lomin < lomax <= 180) or (lamax - lamin) * (lomax - lomin) > 2500:
         raise HTTPException(400, "Choose a smaller map area")
-    key = f"opensky:{lamin:.1f}:{lomin:.1f}:{lamax:.1f}:{lomax:.1f}"
+    key = f"apl-box:{lamin:.1f}:{lomin:.1f}:{lamax:.1f}:{lomax:.1f}"
     data = cache_get(key)
     if data is None:
-        import httpx
-
-        auth = (settings.opensky_user, settings.opensky_password) if settings.opensky_user and settings.opensky_password else None
-        headers = {}
+        clat, clon = (lamin + lamax) / 2, (lomin + lomax) / 2
+        half = max((lamax - lamin) * NM_PER_DEG / 2, (lomax - lomin) * NM_PER_DEG * math.cos(math.radians(clat)) / 2)
+        if half <= 250:
+            circles = [(clat, clon, half * 1.2)]
+        else:
+            ap = ref.airports()
+            circles = [(ap[h]["lat"], ap[h]["lon"], 250.0) for h in LIVE_HUBS
+                       if h in ap and lamin <= ap[h]["lat"] <= lamax and lomin <= ap[h]["lon"] <= lomax][:5]
+            if not circles:
+                circles = [(clat, clon, 250.0)]
+        seen, data = set(), []
         try:
-            async with httpx.AsyncClient(timeout=10) as c:
-                if settings.opensky_client_id and settings.opensky_client_secret:
-                    tok = cache_get("opensky:token")
-                    if tok is None:
-                        tr = await c.post("https://auth.opensky-network.org/auth/realms/opensky-network/protocol/openid-connect/token",
-                                          data={"grant_type": "client_credentials", "client_id": settings.opensky_client_id,
-                                                "client_secret": settings.opensky_client_secret})
-                        tr.raise_for_status()
-                        tok = tr.json()["access_token"]
-                        cache_set("opensky:token", tok, 1500)
-                    headers["Authorization"] = f"Bearer {tok}"
-                    auth = None
-                r = await c.get("https://opensky-network.org/api/states/all", params={"lamin": lamin, "lomin": lomin, "lamax": lamax, "lomax": lomax}, auth=auth, headers=headers)
-            if r.status_code == 429:
-                raise HTTPException(503, "The live map is busy. Try again in a minute.")
-            r.raise_for_status()
-            states = r.json().get("states") or []
+            async with httpx.AsyncClient(timeout=10, headers={"User-Agent": "FareFair/1.0"}) as c:
+                for i, (la, lo, rad) in enumerate(circles):
+                    if i:
+                        await asyncio.sleep(1.1)  # airplanes.live allows about 1 request per second
+                    for a in await _airplanes_circle(c, la, lo, rad):
+                        if a["icao24"] in seen or not (lamin <= a["lat"] <= lamax and lomin <= a["lon"] <= lomax):
+                            continue
+                        seen.add(a["icao24"])
+                        data.append(a)
         except HTTPException:
             raise
         except Exception as exc:
-            import logging
-
-            logging.getLogger("uvicorn.error").warning("OpenSky request failed: %s %s", type(exc).__name__, exc)
+            logging.getLogger("uvicorn.error").warning("airplanes.live request failed: %s %s", type(exc).__name__, exc)
             raise HTTPException(502, "Live aircraft data is not reachable right now.") from exc
-        data = [{"icao24": st[0], "callsign": (st[1] or "").strip(), "country": st[2], "lon": st[5], "lat": st[6], "altitude_m": st[7],
-                 "on_ground": st[8], "speed_ms": st[9], "heading": st[10]} for st in states if st[5] is not None and st[6] is not None]
         cache_set(key, data, 15)
     if callsign:
         data = [a for a in data if a["callsign"].upper().startswith(callsign.upper())]
     airborne = [a for a in data if not a["on_ground"]]
-    return {"source": "opensky", "is_simulated": False, "retrieved_at": now().isoformat(), "count": len(airborne), "aircraft": airborne[:600],
-            "note": "Live ADS-B data from the OpenSky Network. Coverage varies and positions can lag. Not for navigation."}
+    return {"source": "airplanes.live", "is_simulated": False, "retrieved_at": now().isoformat(), "count": len(airborne), "aircraft": airborne[:600],
+            "note": "Live ADS-B data from airplanes.live. Coverage varies and positions can lag. Not for navigation."}
 
 
 @router.get("/tracker/{flight_number}")
