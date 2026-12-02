@@ -166,9 +166,21 @@ async def live_aircraft(request: Request, lamin: float = INDIA_BBOX[0], lomin: f
         import httpx
 
         auth = (settings.opensky_user, settings.opensky_password) if settings.opensky_user and settings.opensky_password else None
+        headers = {}
         try:
-            async with httpx.AsyncClient(timeout=8) as c:
-                r = await c.get("https://opensky-network.org/api/states/all", params={"lamin": lamin, "lomin": lomin, "lamax": lamax, "lomax": lomax}, auth=auth)
+            async with httpx.AsyncClient(timeout=10) as c:
+                if settings.opensky_client_id and settings.opensky_client_secret:
+                    tok = cache_get("opensky:token")
+                    if tok is None:
+                        tr = await c.post("https://auth.opensky-network.org/auth/realms/opensky-network/protocol/openid-connect/token",
+                                          data={"grant_type": "client_credentials", "client_id": settings.opensky_client_id,
+                                                "client_secret": settings.opensky_client_secret})
+                        tr.raise_for_status()
+                        tok = tr.json()["access_token"]
+                        cache_set("opensky:token", tok, 1500)
+                    headers["Authorization"] = f"Bearer {tok}"
+                    auth = None
+                r = await c.get("https://opensky-network.org/api/states/all", params={"lamin": lamin, "lomin": lomin, "lamax": lamax, "lomax": lomax}, auth=auth, headers=headers)
             if r.status_code == 429:
                 raise HTTPException(503, "The live map is busy. Try again in a minute.")
             r.raise_for_status()
@@ -176,6 +188,9 @@ async def live_aircraft(request: Request, lamin: float = INDIA_BBOX[0], lomin: f
         except HTTPException:
             raise
         except Exception as exc:
+            import logging
+
+            logging.getLogger("uvicorn.error").warning("OpenSky request failed: %s %s", type(exc).__name__, exc)
             raise HTTPException(502, "Live aircraft data is not reachable right now.") from exc
         data = [{"icao24": st[0], "callsign": (st[1] or "").strip(), "country": st[2], "lon": st[5], "lat": st[6], "altitude_m": st[7],
                  "on_ground": st[8], "speed_ms": st[9], "heading": st[10]} for st in states if st[5] is not None and st[6] is not None]
