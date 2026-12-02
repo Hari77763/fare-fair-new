@@ -61,6 +61,8 @@ class Settings(BaseSettings):
     enable_serpapi_google_flights: bool = False  # explicit opt-in: SerpApi scrapes Google Flights (legal risk)
     opensky_user: str | None = None
     opensky_password: str | None = None
+    opensky_client_id: str | None = None
+    opensky_client_secret: str | None = None
     smtp_host: str | None = None
     flight_status_provider: str = "simulated"
     aviationstack_key: str | None = None
